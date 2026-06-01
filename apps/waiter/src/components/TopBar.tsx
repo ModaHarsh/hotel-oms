@@ -1,18 +1,35 @@
-export default function TopBar() {
+type TopBarProps = {
+  tableNumber: number
+  search: string
+  onSearchChange: (value: string) => void
+  onChangeTable: () => void
+}
+
+export default function TopBar({
+  tableNumber,
+  search,
+  onSearchChange,
+  onChangeTable,
+}: TopBarProps) {
   return (
     <header className="shrink-0 bg-white border-b border-slate-200 px-4 pt-4 pb-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500 text-white font-bold">
-            5
+            {tableNumber}
           </span>
           <div className="leading-tight">
             <p className="text-xs text-slate-400">Now serving</p>
-            <h1 className="text-lg font-semibold text-slate-900">Table 5</h1>
+            <h1 className="text-lg font-semibold text-slate-900">
+              Table {tableNumber}
+            </h1>
           </div>
         </div>
-        <button className="rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-600">
-          Menu
+        <button
+          onClick={onChangeTable}
+          className="rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-600 active:scale-95"
+        >
+          Change
         </button>
       </div>
 
@@ -32,9 +49,20 @@ export default function TopBar() {
         </svg>
         <input
           type="text"
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
           placeholder="Search for a dish..."
           className="w-full bg-transparent text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
         />
+        {search && (
+          <button
+            onClick={() => onSearchChange('')}
+            aria-label="Clear search"
+            className="shrink-0 text-slate-400 active:scale-90"
+          >
+            ✕
+          </button>
+        )}
       </div>
     </header>
   )
