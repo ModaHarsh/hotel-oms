@@ -1,33 +1,35 @@
 type BottomBarProps = {
   itemCount: number
   total: number
-  onConfirm: () => void
+  onViewOrder: () => void
 }
 
 export default function BottomBar({
   itemCount,
   total,
-  onConfirm,
+  onViewOrder,
 }: BottomBarProps) {
   const isEmpty = itemCount === 0
 
   return (
     <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="leading-tight">
-          <p className="text-xs text-slate-400">
-            Order ({itemCount} {itemCount === 1 ? 'item' : 'items'})
-          </p>
-          <p className="text-base font-semibold text-slate-900">₹{total}</p>
-        </div>
-        <button
-          onClick={onConfirm}
-          disabled={isEmpty}
-          className="rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-white shadow-sm transition active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-400"
-        >
-          Confirm Order
-        </button>
-      </div>
+      <button
+        onClick={onViewOrder}
+        disabled={isEmpty}
+        className="flex w-full items-center justify-between gap-3 rounded-xl bg-amber-500 px-4 py-3 text-left text-white shadow-sm transition active:scale-[0.99] disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none"
+      >
+        <span className="leading-tight">
+          <span className="block text-xs opacity-90">
+            {isEmpty
+              ? 'No items yet'
+              : `${itemCount} ${itemCount === 1 ? 'item' : 'items'} · ₹${total}`}
+          </span>
+          <span className="block text-base font-semibold">
+            {isEmpty ? 'Tap a dish to add' : 'View order'}
+          </span>
+        </span>
+        {!isEmpty && <span className="text-lg font-bold">→</span>}
+      </button>
     </footer>
   )
 }

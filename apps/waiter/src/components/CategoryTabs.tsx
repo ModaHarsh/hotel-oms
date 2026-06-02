@@ -1,11 +1,11 @@
-import { categories } from '../data/menu'
-
 type CategoryTabsProps = {
+  categories: string[]
   activeCategory: string
   onSelect: (category: string) => void
 }
 
 export default function CategoryTabs({
+  categories,
   activeCategory,
   onSelect,
 }: CategoryTabsProps) {

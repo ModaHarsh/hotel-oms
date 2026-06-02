@@ -217,7 +217,12 @@ Keep all state in the App component. No external state library.
 ```
 ---
 
-> 🟡 **HUMAN TASK:** Test the full flow yourself: select a table, add 3 items with notes, confirm the order. Make sure it works. Anything broken — paste the error or describe the problem to Cursor.
+> 📝 **ADDED IN BUILD — editable cart review step (front-end only):** On top of the 7 requirements above, the waiter app includes a **cart review sheet** so the items added to a table are visible and editable *before* the order is placed (the bottom bar opens it instead of confirming directly). In the sheet the waiter can see every line (name, per-unit price, note), change quantities with +/− steppers, and remove lines; "Confirm Order" then sends and clears the cart. This is pure React state (component `CartSheet.tsx`) and adds **no** throwaway backend logic — the cart shape stays `{ item, quantity, note }`, so confirming later maps directly to the Week 4 `POST /api/orders` body:
+> `{ tableNumber, items: cart.map(l => ({ menuItemId: l.item.id, quantity: l.quantity, note: l.note })) }`.
+>
+> Note: viewing a table's **previously placed** order history (across rounds) is intentionally NOT in the waiter app — that is persisted in Week 4 (`table_sessions`) and surfaced on the Week 6 owner dashboard. Re-opening a table to edit/add to an *existing* order (blueprint behaviour) also depends on the Week 4 backend and is added then.
+
+> 🟡 **HUMAN TASK:** Test the full flow yourself: select a table, add 3 items with notes, open the cart to review/adjust quantities and remove an item, then confirm the order. Make sure it works. Anything broken — paste the error or describe the problem to Cursor.
 
 ---
 #### 🤖 CURSOR PROMPT — Week 2: Monorepo Setup
