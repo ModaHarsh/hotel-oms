@@ -21,3 +21,5 @@ npm-debug.log*
 
 # Local-only reference docs (kept on disk, not pushed)
 Hotel_OMS_Implementation_Guide.pdf
+implementation.md
+blueprint.md
