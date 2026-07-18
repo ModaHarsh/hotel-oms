@@ -9,6 +9,7 @@ import { kitchenRoutes } from './routes/kitchen.js'
 import { authRoutes } from './routes/auth.js'
 import { ownerRoutes } from './routes/owner.js'
 import { adminRoutes } from './routes/admin.js'
+import { accountsRoutes } from './routes/accounts.js'
 
 const PORT = Number(process.env.PORT ?? 3001)
 
@@ -35,6 +36,7 @@ await app.register(kitchenRoutes, { prefix: '/api' })
 await app.register(authRoutes, { prefix: '/api' })
 await app.register(ownerRoutes, { prefix: '/api' })
 await app.register(adminRoutes, { prefix: '/api' })
+await app.register(accountsRoutes, { prefix: '/api' })
 
 try {
   await app.listen({ port: PORT, host: '0.0.0.0' })

@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 export interface AuthUser {
   userId: number
   username: string
-  role: 'owner' | 'admin'
+  role: 'owner' | 'admin' | 'accounts'
 }
 
 declare module '@fastify/jwt' {
@@ -36,6 +36,22 @@ export function requireRole(role: AuthUser['role']) {
       return reply.code(401).send({ error: 'Unauthorized' })
     }
     if (request.user.role !== role) {
+      return reply.code(403).send({ error: 'Forbidden' })
+    }
+  }
+}
+
+// preHandler factory: require a valid JWT AND any one of several roles (e.g. the
+// accounts routes, reachable by the accounts user, owner, or admin). The
+// multi-role counterpart to requireRole.
+export function requireAnyRole(...roles: string[]) {
+  return async function (request: FastifyRequest, reply: FastifyReply) {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' })
+    }
+    if (!roles.includes(request.user.role)) {
       return reply.code(403).send({ error: 'Forbidden' })
     }
   }

@@ -1,31 +1,25 @@
 import { formatClock } from '../time'
 
 type TopBarProps = {
-  station: string
   now: number
   connected: boolean
   activeCount: number
 }
 
-export default function TopBar({
-  station,
-  now,
-  connected,
-  activeCount,
-}: TopBarProps) {
+export default function TopBar({ now, connected, activeCount }: TopBarProps) {
   return (
     <header className="flex items-center justify-between border-b border-white/10 px-6 py-3">
       <div className="flex items-baseline gap-4">
         <h1 className="text-4xl font-extrabold uppercase tracking-wide text-white">
-          {station} Station
+          Kitchen — All Stations
         </h1>
         <span className="text-2xl font-semibold text-amber-400">
-          {activeCount} active
+          {activeCount} pending
         </span>
       </div>
 
       <div className="flex items-center gap-6">
-        {/* Live connection indicator — turns into a Reconnecting… notice on drop. */}
+        {/* Live connection dot — green = connected, red = reconnecting. */}
         {connected ? (
           <span className="flex items-center gap-2 text-lg font-medium text-emerald-400">
             <span className="h-3 w-3 rounded-full bg-emerald-400" />

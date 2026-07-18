@@ -20,6 +20,18 @@ export default function TableDetail({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
+  // The API total still includes voided KOTs; the dashboard shows what the
+  // table actually owes, so voids are excluded here at display time.
+  const displayTotal = session
+    ? session.orders
+        .filter((order) => order.status !== 'void')
+        .reduce(
+          (sum, order) =>
+            sum + order.items.reduce((s, item) => s + item.lineTotal, 0),
+          0,
+        )
+    : 0
+
   useEffect(() => {
     let cancelled = false
     getTableSession(table.id)
@@ -79,46 +91,83 @@ export default function TableDetail({
             <p className="py-10 text-center text-sm text-rose-500">{error}</p>
           ) : session ? (
             <div className="space-y-4">
-              {session.orders.map((order) => (
-                <div
-                  key={order.id}
-                  className="rounded-2xl bg-white p-4 shadow-sm"
-                >
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                      Round {order.round}
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      {clockTime(order.createdAt)}
-                    </span>
-                  </div>
-                  <ul className="divide-y divide-slate-100">
-                    {order.items.map((item, index) => (
-                      <li
-                        key={index}
-                        className="flex items-start justify-between gap-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900">
-                            <span className="text-amber-600">
-                              {item.quantity}×
-                            </span>{' '}
-                            {item.name}
-                          </p>
-                          {item.note && (
-                            <p className="text-xs italic text-slate-400">
-                              “{item.note}”
-                            </p>
-                          )}
-                        </div>
-                        <span className="shrink-0 text-sm font-semibold text-slate-700">
-                          ₹{item.lineTotal}
+              {session.orders.map((order) => {
+                const isVoid = order.status === 'void'
+                return (
+                  <div
+                    key={order.id}
+                    className={`rounded-2xl bg-white p-4 shadow-sm ${
+                      isVoid ? 'opacity-60' : ''
+                    }`}
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                            isVoid
+                              ? 'bg-slate-100 text-slate-400 line-through'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          KOT #{order.kotNumber ?? '—'}
                         </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+                        <span className="text-[11px] text-slate-400">
+                          Round {order.round}
+                        </span>
+                        {isVoid && (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-600">
+                            Void
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        {clockTime(order.createdAt)}
+                      </span>
+                    </div>
+                    <ul
+                      className={`divide-y divide-slate-100 ${
+                        isVoid ? 'line-through' : ''
+                      }`}
+                    >
+                      {order.items.map((item, index) => (
+                        <li
+                          key={index}
+                          className="flex items-start justify-between gap-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p
+                              className={`text-sm font-medium ${
+                                isVoid ? 'text-slate-400' : 'text-slate-900'
+                              }`}
+                            >
+                              <span
+                                className={
+                                  isVoid ? 'text-slate-400' : 'text-amber-600'
+                                }
+                              >
+                                {item.quantity}×
+                              </span>{' '}
+                              {item.name}
+                            </p>
+                            {item.note && (
+                              <p className="text-xs italic text-slate-400">
+                                “{item.note}”
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 text-sm font-semibold ${
+                              isVoid ? 'text-slate-400' : 'text-slate-700'
+                            }`}
+                          >
+                            ₹{item.lineTotal}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })}
             </div>
           ) : null}
         </div>
@@ -126,9 +175,14 @@ export default function TableDetail({
         {session && (
           <div className="shrink-0 border-t border-slate-200 px-5 py-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm text-slate-400">Session total</span>
+              <span className="text-sm text-slate-400">
+                Session total{' '}
+                {session.orders.some((o) => o.status === 'void') && (
+                  <span className="text-xs">(excl. voided)</span>
+                )}
+              </span>
               <span className="text-xl font-bold text-slate-900">
-                ₹{session.total}
+                ₹{displayTotal}
               </span>
             </div>
           </div>

@@ -46,8 +46,9 @@ export interface SessionItem {
 export interface SessionOrder {
   id: number
   round: number
+  kotNumber: number | null // null for pre-KOT legacy rounds
   createdAt: string
-  status: string
+  status: string // 'pending' | 'done' | 'void'
   items: SessionItem[]
 }
 

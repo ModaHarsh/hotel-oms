@@ -23,11 +23,74 @@ interface MenuItemBody {
   available?: unknown
 }
 
+// One tap-to-choose option group of a menu item, as the admin panel sees it —
+// including RETIRED (unavailable) options, which the waiter menu hides.
+interface AdminOption {
+  id: number
+  name: string
+  price: number | null // rupees; null = flavour (doesn't change the price)
+  available: boolean
+}
+
+interface AdminOptionGroup {
+  id: number
+  name: string
+  options: AdminOption[]
+}
+
+interface AdminOptionRow {
+  groupId: number
+  menuItemId: number
+  groupName: string
+  optionId: number | null
+  optionName: string | null
+  price: number | null // paise
+  available: boolean | null
+}
+
 // Money helpers — the API speaks rupees, the DB stores integer paise.
 const toPaise = (rupees: number) => Math.round(rupees * 100)
 
 function mapMenuItem(row: MenuItemRow) {
   return { ...row, price: row.price / 100 }
+}
+
+// Load every option group (empty ones included) keyed by menu item id.
+async function fetchOptionGroups(): Promise<Map<number, AdminOptionGroup[]>> {
+  const rows = await sql<AdminOptionRow[]>`
+    SELECT
+      g.id AS "groupId",
+      g.menu_item_id AS "menuItemId",
+      g.name AS "groupName",
+      o.id AS "optionId",
+      o.name AS "optionName",
+      o.price,
+      o.available
+    FROM menu_item_option_groups g
+    LEFT JOIN menu_item_options o ON o.group_id = g.id
+    ORDER BY g.menu_item_id, g.position, g.id, o.position, o.id
+  `
+  const byItem = new Map<number, AdminOptionGroup[]>()
+  const byGroup = new Map<number, AdminOptionGroup>()
+  for (const row of rows) {
+    let group = byGroup.get(row.groupId)
+    if (!group) {
+      group = { id: row.groupId, name: row.groupName, options: [] }
+      byGroup.set(row.groupId, group)
+      const list = byItem.get(row.menuItemId) ?? []
+      list.push(group)
+      byItem.set(row.menuItemId, list)
+    }
+    if (row.optionId !== null) {
+      group.options.push({
+        id: row.optionId,
+        name: row.optionName as string,
+        price: row.price === null ? null : row.price / 100,
+        available: row.available as boolean,
+      })
+    }
+  }
+  return byItem
 }
 
 async function fetchMenuItem(id: number) {
@@ -80,7 +143,8 @@ export async function adminRoutes(app: FastifyInstance) {
   })
 
   // ---- Menu items ----------------------------------------------------------
-  // GET /api/admin/menu-items — every item (available AND unavailable).
+  // GET /api/admin/menu-items — every item (available AND unavailable), each
+  // with its option groups (retired options included, so they can be re-enabled).
   app.get('/admin/menu-items', async () => {
     const rows = await sql<MenuItemRow[]>`
       SELECT m.id, m.name, m.description, m.price, m.category,
@@ -89,7 +153,11 @@ export async function adminRoutes(app: FastifyInstance) {
       JOIN stations s ON s.id = m.station_id
       ORDER BY m.id
     `
-    return rows.map(mapMenuItem)
+    const groupsByItem = await fetchOptionGroups()
+    return rows.map((row) => ({
+      ...mapMenuItem(row),
+      optionGroups: groupsByItem.get(row.id) ?? [],
+    }))
   })
 
   // POST /api/admin/menu-items — create a new item.
@@ -217,6 +285,175 @@ export async function adminRoutes(app: FastifyInstance) {
         request.log.error(err)
         return reply.code(500).send({ error: 'Failed to delete item' })
       }
+    },
+  )
+
+  // ---- Item option groups & options -----------------------------------------
+  // Tap-to-choose choices. Deleting or repricing here NEVER touches fired
+  // orders — every order line carries its own captured unit_price.
+
+  // POST /api/admin/menu-items/:itemId/option-groups — add a group to an item.
+  app.post<{ Params: { itemId: string }; Body: { name?: unknown } }>(
+    '/admin/menu-items/:itemId/option-groups',
+    async (request, reply) => {
+      const itemId = Number(request.params.itemId)
+      const name =
+        typeof request.body?.name === 'string' ? request.body.name.trim() : ''
+      if (!Number.isInteger(itemId) || itemId < 1 || !name) {
+        return reply.code(400).send({ error: 'Valid item id and a group name are required' })
+      }
+      try {
+        const [created] = await sql<{ id: number }[]>`
+          INSERT INTO menu_item_option_groups (menu_item_id, name, position)
+          SELECT ${itemId}, ${name},
+                 COALESCE(MAX(position) + 1, 0)
+          FROM menu_item_option_groups WHERE menu_item_id = ${itemId}
+          RETURNING id
+        `
+        return reply.code(201).send({ id: created.id, name, options: [] })
+      } catch (err) {
+        if (handlePgError(err, reply)) return
+        request.log.error(err)
+        return reply.code(500).send({ error: 'Failed to add option group' })
+      }
+    },
+  )
+
+  // DELETE /api/admin/option-groups/:groupId — remove a group + its options.
+  app.delete<{ Params: { groupId: string } }>(
+    '/admin/option-groups/:groupId',
+    async (request, reply) => {
+      const groupId = Number(request.params.groupId)
+      if (!Number.isInteger(groupId) || groupId < 1) {
+        return reply.code(400).send({ error: 'Invalid group id' })
+      }
+      const deleted = await sql`
+        DELETE FROM menu_item_option_groups WHERE id = ${groupId} RETURNING id
+      `
+      if (deleted.count === 0) {
+        return reply.code(404).send({ error: 'Option group not found' })
+      }
+      return reply.send({ success: true, id: groupId })
+    },
+  )
+
+  // POST /api/admin/option-groups/:groupId/options — add a choice to a group.
+  // price (rupees) is optional: set → priced variant, omitted/null → flavour.
+  app.post<{ Params: { groupId: string }; Body: { name?: unknown; price?: unknown } }>(
+    '/admin/option-groups/:groupId/options',
+    async (request, reply) => {
+      const groupId = Number(request.params.groupId)
+      const name =
+        typeof request.body?.name === 'string' ? request.body.name.trim() : ''
+      const rawPrice = request.body?.price
+      if (!Number.isInteger(groupId) || groupId < 1 || !name) {
+        return reply.code(400).send({ error: 'Valid group id and an option name are required' })
+      }
+      let pricePaise: number | null = null
+      if (rawPrice !== undefined && rawPrice !== null) {
+        const price = Number(rawPrice)
+        if (!Number.isFinite(price) || price < 0) {
+          return reply.code(400).send({ error: 'price must be a non-negative number (rupees)' })
+        }
+        pricePaise = toPaise(price)
+      }
+      try {
+        const [created] = await sql<{ id: number }[]>`
+          INSERT INTO menu_item_options (group_id, name, price, available, position)
+          SELECT ${groupId}, ${name}, ${pricePaise}, TRUE,
+                 COALESCE(MAX(position) + 1, 0)
+          FROM menu_item_options WHERE group_id = ${groupId}
+          RETURNING id
+        `
+        return reply.code(201).send({
+          id: created.id,
+          name,
+          price: pricePaise === null ? null : pricePaise / 100,
+          available: true,
+        })
+      } catch (err) {
+        if (handlePgError(err, reply)) return
+        request.log.error(err)
+        return reply.code(500).send({ error: 'Failed to add option' })
+      }
+    },
+  )
+
+  // PATCH /api/admin/options/:optionId — rename, reprice (rupees; explicit
+  // null clears the price back to a flavour), or toggle availability.
+  app.patch<{
+    Params: { optionId: string }
+    Body: { name?: unknown; price?: unknown; available?: unknown }
+  }>('/admin/options/:optionId', async (request, reply) => {
+    const optionId = Number(request.params.optionId)
+    if (!Number.isInteger(optionId) || optionId < 1) {
+      return reply.code(400).send({ error: 'Invalid option id' })
+    }
+    const body = request.body ?? {}
+
+    const [current] = await sql<
+      { id: number; name: string; price: number | null; available: boolean }[]
+    >`
+      SELECT id, name, price, available FROM menu_item_options WHERE id = ${optionId}
+    `
+    if (!current) {
+      return reply.code(404).send({ error: 'Option not found' })
+    }
+
+    let name = current.name
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string' || body.name.trim() === '') {
+        return reply.code(400).send({ error: 'name must be a non-empty string' })
+      }
+      name = body.name.trim()
+    }
+
+    let pricePaise = current.price
+    if ('price' in body) {
+      if (body.price === null) {
+        pricePaise = null
+      } else {
+        const price = Number(body.price)
+        if (!Number.isFinite(price) || price < 0) {
+          return reply.code(400).send({ error: 'price must be a non-negative number (rupees) or null' })
+        }
+        pricePaise = toPaise(price)
+      }
+    }
+
+    let available = current.available
+    if (body.available !== undefined) {
+      available = Boolean(body.available)
+    }
+
+    await sql`
+      UPDATE menu_item_options
+      SET name = ${name}, price = ${pricePaise}, available = ${available}
+      WHERE id = ${optionId}
+    `
+    return reply.send({
+      id: optionId,
+      name,
+      price: pricePaise === null ? null : pricePaise / 100,
+      available,
+    })
+  })
+
+  // DELETE /api/admin/options/:optionId — remove a choice outright.
+  app.delete<{ Params: { optionId: string } }>(
+    '/admin/options/:optionId',
+    async (request, reply) => {
+      const optionId = Number(request.params.optionId)
+      if (!Number.isInteger(optionId) || optionId < 1) {
+        return reply.code(400).send({ error: 'Invalid option id' })
+      }
+      const deleted = await sql`
+        DELETE FROM menu_item_options WHERE id = ${optionId} RETURNING id
+      `
+      if (deleted.count === 0) {
+        return reply.code(404).send({ error: 'Option not found' })
+      }
+      return reply.send({ success: true, id: optionId })
     },
   )
 

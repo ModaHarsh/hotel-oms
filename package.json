@@ -12,10 +12,12 @@
     "dev:kitchen": "npm run dev --workspace apps/kitchen",
     "dev:owner": "npm run dev --workspace apps/owner",
     "dev:admin": "npm run dev --workspace apps/admin",
+    "dev:accounts": "npm run dev --workspace apps/accounts",
     "dev:server": "npm run dev --workspace server",
     "build:waiter": "npm run build --workspace apps/waiter",
     "build:kitchen": "npm run build --workspace apps/kitchen",
     "build:owner": "npm run build --workspace apps/owner",
-    "build:admin": "npm run build --workspace apps/admin"
+    "build:admin": "npm run build --workspace apps/admin",
+    "build:accounts": "npm run build --workspace apps/accounts"
   }
 }

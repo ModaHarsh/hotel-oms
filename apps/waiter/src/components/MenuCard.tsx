@@ -6,6 +6,11 @@ type MenuCardProps = {
 }
 
 export default function MenuCard({ item, onClick }: MenuCardProps) {
+  // Items with a priced option group honestly advertise the cheapest variant.
+  const hasPricedOptions = item.optionGroups.some((group) =>
+    group.options.some((option) => option.price !== null),
+  )
+
   return (
     <button
       onClick={onClick}
@@ -21,7 +26,14 @@ export default function MenuCard({ item, onClick }: MenuCardProps) {
       </div>
 
       <div className="mt-3 flex items-center justify-between">
-        <p className="text-base font-bold text-slate-900">₹{item.price}</p>
+        <p className="text-base font-bold text-slate-900">
+          {hasPricedOptions && (
+            <span className="mr-0.5 text-xs font-medium text-slate-400">
+              from
+            </span>
+          )}
+          ₹{item.price}
+        </p>
         <span
           aria-hidden
           className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-xl font-bold leading-none text-white shadow-sm"

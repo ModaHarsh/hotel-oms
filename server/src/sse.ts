@@ -1,5 +1,11 @@
 import type { ServerResponse } from 'node:http'
 
+// The single channel every kitchen screen now subscribes to. The four (now
+// five) per-station screens have collapsed into one combined head-chef screen,
+// so instead of broadcasting a separate payload per station we broadcast every
+// item — each tagged with its station — on this one channel.
+export const KITCHEN_CHANNEL = 'kitchen'
+
 // A connected kitchen screen is just the raw HTTP response we keep open and
 // stream events down. One client per open EventSource connection.
 export type SSEClient = ServerResponse

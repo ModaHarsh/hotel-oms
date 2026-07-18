@@ -64,8 +64,13 @@ export default function CartSheet({
                       <p className="text-sm font-medium text-slate-900">
                         {line.item.name}
                       </p>
+                      {line.optionNames.length > 0 && (
+                        <p className="text-xs font-medium text-amber-700">
+                          {line.optionNames.join(' · ')}
+                        </p>
+                      )}
                       <p className="text-xs text-slate-400">
-                        ₹{line.item.price} each
+                        ₹{line.unitPrice} each
                       </p>
                       {line.note && (
                         <p className="mt-0.5 text-xs italic text-slate-400">
@@ -74,7 +79,7 @@ export default function CartSheet({
                       )}
                     </div>
                     <p className="shrink-0 text-sm font-semibold text-slate-900">
-                      ₹{line.item.price * line.quantity}
+                      ₹{line.unitPrice * line.quantity}
                     </p>
                   </div>
 

@@ -6,8 +6,9 @@ import BottomBar from './components/BottomBar'
 import TableSelection from './components/TableSelection'
 import ItemModal from './components/ItemModal'
 import CartSheet from './components/CartSheet'
-import { fetchMenu, placeOrder } from './api'
-import type { PlaceOrderBody } from './api'
+import SessionSheet from './components/SessionSheet'
+import { fetchMenu, getTableSession, placeOrder } from './api'
+import type { PlaceOrderBody, TableSession } from './api'
 import type { CartLine, MenuItem } from './data/menu'
 
 export default function App() {
@@ -27,22 +28,43 @@ export default function App() {
   // Whether the cart review sheet is open (review + edit before confirming).
   const [showCart, setShowCart] = useState(false)
 
+  // ---- Session history ("This table so far") ----
+  // Whether the history sheet is open.
+  const [showHistory, setShowHistory] = useState(false)
+  // The last loaded session, tagged with the table it belongs to — a result
+  // for a previously selected table is treated as "still loading" rather than
+  // shown against the wrong table.
+  const [session, setSession] = useState<{
+    table: number
+    data: TableSession
+  } | null>(null)
+  const [sessionError, setSessionError] = useState<{
+    table: number
+    message: string
+  } | null>(null)
+
   // ---- Order submission state ----
   // True while a POST /api/orders request is in flight.
   const [sending, setSending] = useState(false)
-  // Toast shown after a submit attempt: success auto-dismisses, error stays
-  // visible and is tappable to retry.
-  const [toast, setToast] = useState<'success' | 'error' | null>(null)
+  // Toast shown after a submit attempt: success auto-dismisses (and carries the
+  // new KOT number), error stays visible and is tappable to retry.
+  const [toast, setToast] = useState<
+    { kind: 'success'; kotNumber: number } | { kind: 'error' } | null
+  >(null)
   // The last order we tried to send. Kept on failure so the waiter can retry
   // without re-entering anything — a momentary Wi-Fi drop never loses an order.
   const [pendingOrder, setPendingOrder] = useState<PlaceOrderBody | null>(null)
 
-  // Load the menu from the Fastify server (GET /api/menu) via the api.ts helper.
+  // Load the menu from the Fastify server (GET /api/menu) via the api.ts
+  // helper. All state updates happen in the async callbacks (never
+  // synchronously inside an effect body). loadingMenu starts true, so the
+  // mount fetch needs no synchronous reset.
   function loadMenu() {
-    setLoadingMenu(true)
-    setMenuError(null)
     fetchMenu()
-      .then(setMenu)
+      .then((items) => {
+        setMenu(items)
+        setMenuError(null)
+      })
       .catch((err: unknown) =>
         setMenuError(
           err instanceof Error ? err.message : 'Failed to load the menu.',
@@ -51,9 +73,41 @@ export default function App() {
       .finally(() => setLoadingMenu(false))
   }
 
+  // Retry from the error screen — an event handler, so the synchronous
+  // loading/error reset is fine here.
+  function retryMenu() {
+    setLoadingMenu(true)
+    setMenuError(null)
+    loadMenu()
+  }
+
   useEffect(() => {
     loadMenu()
   }, [])
+
+  // Fetch the selected table's session history (rounds already fired this
+  // sitting). Called when a table is picked and after every successful submit,
+  // so the "This table so far" panel is always current. Results are tagged
+  // with their table, so nothing needs resetting synchronously on table
+  // switch — a mismatched tag simply renders as loading.
+  function loadSession(table: number) {
+    getTableSession(table)
+      .then((data) => {
+        setSession({ table, data })
+        setSessionError(null)
+      })
+      .catch((err: unknown) =>
+        setSessionError({
+          table,
+          message:
+            err instanceof Error ? err.message : 'Failed to load table history.',
+        }),
+      )
+  }
+
+  useEffect(() => {
+    if (tableNumber !== null) loadSession(tableNumber)
+  }, [tableNumber])
 
   // Category tabs are derived from the fetched menu so they stay in sync.
   const categories = useMemo<string[]>(
@@ -74,16 +128,32 @@ export default function App() {
   }, [menu, activeCategory, search])
 
   const itemCount = cart.reduce((sum, line) => sum + line.quantity, 0)
+  // Line totals use the RESOLVED unit price (a priced variant replaces the
+  // item's base price) — display only; the server prices every line itself.
   const total = cart.reduce(
-    (sum, line) => sum + line.item.price * line.quantity,
+    (sum, line) => sum + line.unitPrice * line.quantity,
     0,
   )
 
-  // Add (or top up) a line in the cart from the item modal.
-  function addToCart(item: MenuItem, quantity: number, note: string) {
+  // Add (or top up) a line in the cart from the item modal. Two lines of the
+  // same item merge only when BOTH the selections and the note match — a
+  // Paneer Dosa and an Onion Dosa stay separate lines.
+  function addToCart(
+    item: MenuItem,
+    quantity: number,
+    optionIds: number[],
+    optionNames: string[],
+    unitPrice: number,
+    note: string,
+  ) {
+    const sortedIds = [...optionIds].sort((a, b) => a - b)
     setCart((prev) => {
       const existingIndex = prev.findIndex(
-        (line) => line.item.id === item.id && line.note === note.trim(),
+        (line) =>
+          line.item.id === item.id &&
+          line.note === note.trim() &&
+          line.optionIds.length === sortedIds.length &&
+          line.optionIds.every((id, i) => id === sortedIds[i]),
       )
       if (existingIndex !== -1) {
         const next = [...prev]
@@ -93,7 +163,17 @@ export default function App() {
         }
         return next
       }
-      return [...prev, { item, quantity, note: note.trim() }]
+      return [
+        ...prev,
+        {
+          item,
+          quantity,
+          optionIds: sortedIds,
+          optionNames,
+          unitPrice,
+          note: note.trim(),
+        },
+      ]
     })
     setModalItem(null)
   }
@@ -120,21 +200,26 @@ export default function App() {
     setSending(true)
     setToast(null)
     try {
-      await placeOrder(body)
-      // Success: nothing is pending any more, clear the cart and confirm.
+      const placed = await placeOrder(body)
+      // Success: nothing is pending any more, clear the cart and confirm with
+      // the new KOT number, then refresh the history panel so the round shows.
       setPendingOrder(null)
       setCart([])
       setShowCart(false)
-      setToast('success')
+      setToast({ kind: 'success', kotNumber: placed.kotNumber })
+      loadSession(body.tableNumber)
       window.setTimeout(
-        () => setToast((current) => (current === 'success' ? null : current)),
+        () =>
+          setToast((current) =>
+            current?.kind === 'success' ? null : current,
+          ),
         2500,
       )
     } catch {
       // Failure: keep the cart and remember the order so it can be retried
       // without re-entering. The error toast is tappable to retry.
       setPendingOrder(body)
-      setToast('error')
+      setToast({ kind: 'error' })
     } finally {
       setSending(false)
     }
@@ -144,11 +229,14 @@ export default function App() {
     if (tableNumber === null || cart.length === 0) return
     // The cart maps directly to the POST /api/orders body. item.id is the real
     // menu_items id from the server, so the kitchen routing works correctly.
+    // Only option IDS and the free-text note travel — never a price; the
+    // server validates the selections and prices each line itself.
     const body: PlaceOrderBody = {
       tableNumber,
       items: cart.map((line) => ({
         menuItemId: line.item.id,
         quantity: line.quantity,
+        optionIds: line.optionIds.length > 0 ? line.optionIds : undefined,
         note: line.note || undefined,
       })),
     }
@@ -189,7 +277,7 @@ export default function App() {
             <div className="mt-16 flex flex-col items-center gap-3 px-6 text-center">
               <p className="text-sm font-medium text-rose-500">{menuError}</p>
               <button
-                onClick={loadMenu}
+                onClick={retryMenu}
                 className="rounded-full bg-amber-500 px-4 py-1.5 text-sm font-medium text-white active:scale-95"
               >
                 Try again
@@ -216,6 +304,7 @@ export default function App() {
           itemCount={itemCount}
           total={total}
           onViewOrder={() => setShowCart(true)}
+          onViewHistory={() => setShowHistory(true)}
         />
       </div>
 
@@ -240,11 +329,23 @@ export default function App() {
         />
       )}
 
+      {showHistory && (
+        <SessionSheet
+          tableNumber={tableNumber}
+          session={session?.table === tableNumber ? session.data : null}
+          error={
+            sessionError?.table === tableNumber ? sessionError.message : null
+          }
+          onRetry={() => loadSession(tableNumber)}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 top-6 z-40 flex justify-center px-4">
-          {toast === 'success' ? (
+          {toast.kind === 'success' ? (
             <div className="rounded-full bg-slate-900 px-5 py-2.5 text-sm font-medium text-white shadow-lg">
-              Order sent to kitchen!
+              Order sent — KOT #{toast.kotNumber}
             </div>
           ) : (
             <button

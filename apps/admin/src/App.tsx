@@ -4,13 +4,15 @@ import Login from './components/Login'
 import MenuTab from './components/MenuTab'
 import TablesTab from './components/TablesTab'
 import StationsTab from './components/StationsTab'
+import LiveTablesTab from './components/LiveTablesTab'
 
-type Tab = 'menu' | 'tables' | 'stations'
+type Tab = 'menu' | 'tables' | 'stations' | 'live'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'menu', label: 'Menu' },
   { id: 'tables', label: 'Tables' },
   { id: 'stations', label: 'Stations' },
+  { id: 'live', label: 'Live Tables' },
 ]
 
 export default function App() {
@@ -73,6 +75,7 @@ export default function App() {
         {tab === 'stations' && (
           <StationsTab onUnauthorized={handleUnauthorized} />
         )}
+        {tab === 'live' && <LiveTablesTab onUnauthorized={handleUnauthorized} />}
       </main>
     </div>
   )

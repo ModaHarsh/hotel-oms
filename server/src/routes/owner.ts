@@ -22,6 +22,7 @@ interface SessionItem {
 interface SessionOrder {
   id: number
   round: number
+  kotNumber: number
   createdAt: string
   status: string
   items: SessionItem[]
@@ -92,6 +93,7 @@ export async function ownerRoutes(app: FastifyInstance) {
       const rows = await sql<
         {
           order_id: number
+          kot_number: number
           created_at: string
           status: string
           quantity: number
@@ -100,8 +102,8 @@ export async function ownerRoutes(app: FastifyInstance) {
           price: number // paise
         }[]
       >`
-        SELECT o.id AS order_id, o.created_at, o.status,
-               oi.quantity, oi.note, m.name, m.price
+        SELECT o.id AS order_id, o.kot_number, o.created_at, o.status,
+               oi.quantity, oi.note, m.name, oi.unit_price AS price
         FROM orders o
         JOIN order_items oi ON oi.order_id = o.id
         JOIN menu_items m ON m.id = oi.menu_item_id
@@ -118,6 +120,7 @@ export async function ownerRoutes(app: FastifyInstance) {
           order = {
             id: row.order_id,
             round: orderMap.size + 1,
+            kotNumber: row.kot_number,
             createdAt: row.created_at,
             status: row.status,
             items: [],
