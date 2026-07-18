@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import sql from '../db.js'
-import { broadcast, KITCHEN_CHANNEL } from '../sse.js'
+import { broadcast, ADMIN_CHANNEL, KITCHEN_CHANNEL } from '../sse.js'
 import { requireRole } from '../auth.js'
 
 // ---- Request body contract -------------------------------------------------
@@ -535,6 +535,73 @@ export async function orderRoutes(app: FastifyInstance) {
     },
   )
 
+  // GET /api/tables — the live table list for the waiter's table-selection
+  // screen. UNAUTHENTICATED, like the menu: the waiter app must render exactly
+  // the tables the admin panel manages (adding table 21 there makes it appear
+  // here), so the list is never hardcoded client-side.
+  app.get('/tables', async () => {
+    return sql<{ id: number; number: number; status: string }[]>`
+      SELECT id, number, status FROM tables ORDER BY number
+    `
+  })
+
+  // POST /api/tables/:number/request-bill — the waiter asks for the table's
+  // bill. UNAUTHENTICATED and keyed by the human-facing table number, exactly
+  // like POST /api/orders. Requires an open session with at least one order —
+  // there is nothing to bill otherwise. Stamps bill_requested_at on the
+  // session and notifies every open admin panel over the admin SSE channel.
+  // Tapping again after an admin dismissed the request raises it afresh.
+  app.post<{ Params: { number: string } }>(
+    '/tables/:number/request-bill',
+    async (request, reply) => {
+      const tableNumber = Number(request.params.number)
+      if (!Number.isInteger(tableNumber) || tableNumber < 1) {
+        return reply.code(400).send({ error: 'Invalid table number' })
+      }
+
+      const [session] = await sql<{ id: number }[]>`
+        SELECT ts.id
+        FROM table_sessions ts
+        JOIN tables t ON t.id = ts.table_id
+        WHERE t.number = ${tableNumber} AND ts.closed_at IS NULL
+        ORDER BY ts.opened_at DESC
+        LIMIT 1
+      `
+      if (!session) {
+        return reply
+          .code(409)
+          .send({ error: 'No orders yet for this table — nothing to bill' })
+      }
+
+      // Already-pending requests keep their original timestamp (idempotent);
+      // a dismissed one gets a fresh timestamp and pends again.
+      const [updated] = await sql<{ bill_requested_at: string }[]>`
+        UPDATE table_sessions
+        SET bill_requested_at = CASE
+              WHEN bill_requested_at IS NULL OR bill_request_acked_at IS NOT NULL
+              THEN now()
+              ELSE bill_requested_at
+            END,
+            bill_request_acked_at = NULL
+        WHERE id = ${session.id}
+        RETURNING bill_requested_at
+      `
+
+      broadcast(ADMIN_CHANNEL, {
+        type: 'bill-request',
+        sessionId: session.id,
+        tableNumber,
+        requestedAt: updated.bill_requested_at,
+      })
+
+      return reply.send({
+        success: true,
+        tableNumber,
+        requestedAt: updated.bill_requested_at,
+      })
+    },
+  )
+
   // GET /api/tables/:number/session — the waiter's view of everything already
   // fired at a table THIS sitting. UNAUTHENTICATED, like POST /api/orders: the
   // waiter app holds the human-facing table NUMBER, not the internal id.
@@ -547,8 +614,10 @@ export async function orderRoutes(app: FastifyInstance) {
       }
 
       // Resolve the table's CURRENT OPEN session by its number.
-      const [session] = await sql<{ id: number; opened_at: string }[]>`
-        SELECT ts.id, ts.opened_at
+      const [session] = await sql<
+        { id: number; opened_at: string; bill_requested_at: string | null }[]
+      >`
+        SELECT ts.id, ts.opened_at, ts.bill_requested_at
         FROM table_sessions ts
         JOIN tables t ON t.id = ts.table_id
         WHERE t.number = ${tableNumber} AND ts.closed_at IS NULL
@@ -565,6 +634,7 @@ export async function orderRoutes(app: FastifyInstance) {
           openedAt: null,
           orders: [] as WaiterSessionOrder[],
           total: 0,
+          billRequestedAt: null,
         }
       }
 
@@ -630,6 +700,7 @@ export async function orderRoutes(app: FastifyInstance) {
         openedAt: session.opened_at,
         orders: Array.from(orderMap.values()),
         total,
+        billRequestedAt: session.bill_requested_at,
       }
     },
   )

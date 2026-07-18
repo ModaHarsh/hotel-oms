@@ -6,6 +6,11 @@ import type { ServerResponse } from 'node:http'
 // item — each tagged with its station — on this one channel.
 export const KITCHEN_CHANNEL = 'kitchen'
 
+// The channel every open admin panel subscribes to (GET /api/admin/stream).
+// Carries floor notifications — today that is bill requests from the waiter
+// app (and their dismissals), so every admin screen updates live.
+export const ADMIN_CHANNEL = 'admin'
+
 // A connected kitchen screen is just the raw HTTP response we keep open and
 // stream events down. One client per open EventSource connection.
 export type SSEClient = ServerResponse

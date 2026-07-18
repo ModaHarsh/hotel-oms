@@ -43,6 +43,24 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`
 }
 
+// A restaurant table as returned by GET /api/tables. The selection screen
+// renders exactly this list — tables the admin adds/removes appear/disappear
+// here, nothing is hardcoded client-side.
+export interface RestaurantTable {
+  id: number
+  number: number
+  status: 'free' | 'occupied'
+}
+
+// Fetch the live table list for the selection screen.
+export async function fetchTables(): Promise<RestaurantTable[]> {
+  const res = await fetch(apiUrl('/api/tables'))
+  if (!res.ok) {
+    throw new Error(`Failed to load tables (HTTP ${res.status})`)
+  }
+  return (await res.json()) as RestaurantTable[]
+}
+
 // Fetch the full menu from the server.
 export async function fetchMenu(): Promise<MenuItem[]> {
   const res = await fetch(apiUrl('/api/menu'))
@@ -117,6 +135,7 @@ export interface TableSession {
   openedAt: string | null
   orders: SessionOrder[]
   total: number // rupees, excludes voided KOTs (server-computed)
+  billRequestedAt: string | null // set once the waiter has requested the bill
 }
 
 export async function getTableSession(
@@ -127,4 +146,21 @@ export async function getTableSession(
     throw new Error(`Failed to load table history (HTTP ${res.status})`)
   }
   return (await res.json()) as TableSession
+}
+
+// Ask for the table's bill (POST /api/tables/:number/request-bill). The
+// request pops up on the admin panel — the bill itself is produced elsewhere.
+export async function requestBill(
+  tableNumber: number,
+): Promise<{ requestedAt: string }> {
+  const res = await fetch(apiUrl(`/api/tables/${tableNumber}/request-bill`), {
+    method: 'POST',
+  })
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as {
+      error?: string
+    } | null
+    throw new Error(data?.error ?? `Failed to request bill (HTTP ${res.status})`)
+  }
+  return (await res.json()) as { requestedAt: string }
 }

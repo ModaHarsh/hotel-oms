@@ -232,3 +232,32 @@ export const voidOrder = (orderId: number, reason: string) =>
     method: 'POST',
     body: { reason },
   })
+
+// ---- Bill requests -----------------------------------------------------------
+// A waiter tapped "Request bill". Pending until an admin dismisses it or the
+// table is cleared. The bill itself is produced in separate software — this is
+// purely the notification flow.
+export interface BillRequest {
+  sessionId: number
+  tableId: number
+  tableNumber: number
+  requestedAt: string
+  total: number // rupees, session total excl. voided KOTs
+}
+
+export const getBillRequests = () =>
+  request<BillRequest[]>('/api/admin/bill-requests')
+
+export const ackBillRequest = (sessionId: number) =>
+  request<{ success: true; sessionId: number }>(
+    `/api/admin/bill-requests/${sessionId}/ack`,
+    { method: 'POST' },
+  )
+
+// URL for the admin SSE stream. EventSource cannot send an Authorization
+// header, so the JWT travels as a query param (verified server-side, same
+// secret + role check). Null when not logged in.
+export function adminStreamUrl(): string | null {
+  if (!authToken) return null
+  return `${API_BASE}/api/admin/stream?token=${encodeURIComponent(authToken)}`
+}

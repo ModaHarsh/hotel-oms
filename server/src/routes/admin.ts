@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import sql from '../db.js'
 import { requireRole } from '../auth.js'
+import type { AuthUser } from '../auth.js'
+import { addClient, broadcast, removeClient, ADMIN_CHANNEL } from '../sse.js'
 
 // ---- Shapes ----------------------------------------------------------------
 interface MenuItemRow {
@@ -534,7 +536,126 @@ export async function adminRoutes(app: FastifyInstance) {
       if (!result) {
         return reply.code(404).send({ error: 'Table not found' })
       }
+      // Closing the session also resolves any pending bill request on it —
+      // tell every open admin panel so banners/badges refresh everywhere.
+      broadcast(ADMIN_CHANNEL, { type: 'table-cleared', tableId: id })
       return reply.send({ success: true, id })
+    },
+  )
+
+  // ---- Bill requests --------------------------------------------------------
+  // GET /api/admin/bill-requests — every PENDING bill request (waiter tapped
+  // Request Bill, no admin has dismissed it, session still open), oldest
+  // first, each with the session's running total (excl. voided KOTs) so the
+  // admin sees the amount at a glance.
+  app.get('/admin/bill-requests', async () => {
+    const rows = await sql<
+      {
+        sessionId: number
+        tableId: number
+        tableNumber: number
+        requestedAt: string
+        totalPaise: number
+      }[]
+    >`
+      SELECT
+        ts.id AS "sessionId",
+        t.id AS "tableId",
+        t.number AS "tableNumber",
+        ts.bill_requested_at AS "requestedAt",
+        COALESCE(
+          sum(oi.unit_price * oi.quantity) FILTER (WHERE o.status <> 'void'),
+          0
+        )::int AS "totalPaise"
+      FROM table_sessions ts
+      JOIN tables t ON t.id = ts.table_id
+      LEFT JOIN orders o ON o.session_id = ts.id
+      LEFT JOIN order_items oi ON oi.order_id = o.id
+      WHERE ts.closed_at IS NULL
+        AND ts.bill_requested_at IS NOT NULL
+        AND ts.bill_request_acked_at IS NULL
+      GROUP BY ts.id, t.id
+      ORDER BY ts.bill_requested_at
+    `
+    return rows.map(({ totalPaise, ...row }) => ({
+      ...row,
+      total: totalPaise / 100,
+    }))
+  })
+
+  // POST /api/admin/bill-requests/:sessionId/ack — dismiss a bill-request
+  // notification. The timestamps stay on the session row (nothing is deleted);
+  // the request simply stops being pending. The waiter can raise it again.
+  app.post<{ Params: { sessionId: string } }>(
+    '/admin/bill-requests/:sessionId/ack',
+    async (request, reply) => {
+      const sessionId = Number(request.params.sessionId)
+      if (!Number.isInteger(sessionId) || sessionId < 1) {
+        return reply.code(400).send({ error: 'Invalid session id' })
+      }
+      const updated = await sql`
+        UPDATE table_sessions
+        SET bill_request_acked_at = now()
+        WHERE id = ${sessionId} AND bill_requested_at IS NOT NULL
+        RETURNING id
+      `
+      if (updated.count === 0) {
+        return reply.code(404).send({ error: 'Bill request not found' })
+      }
+      // Sync every other open admin panel.
+      broadcast(ADMIN_CHANNEL, { type: 'bill-request-acked', sessionId })
+      return reply.send({ success: true, sessionId })
+    },
+  )
+}
+
+// Registered SEPARATELY from adminRoutes because that plugin's preHandler
+// hook reads the Authorization header — which EventSource cannot send. The
+// admin panel passes its JWT as a query param instead, verified here by hand
+// (same secret, same payload), and the role check still applies.
+export async function adminStreamRoutes(app: FastifyInstance) {
+  // GET /api/admin/stream?token=<jwt> — long-lived SSE stream of admin floor
+  // notifications (bill requests + dismissals). Same shape as the kitchen
+  // stream: named 'connected' handshake, 30s comment heartbeats, and clients
+  // simply refetch /api/admin/bill-requests on every event.
+  app.get<{ Querystring: { token?: string } }>(
+    '/admin/stream',
+    async (request, reply) => {
+      let user: AuthUser
+      try {
+        user = app.jwt.verify<AuthUser>(request.query.token ?? '')
+      } catch {
+        return reply.code(401).send({ error: 'Unauthorized' })
+      }
+      if (user.role !== 'admin') {
+        return reply.code(403).send({ error: 'Forbidden' })
+      }
+
+      const res = reply.raw
+      const origin = request.headers.origin ?? '*'
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': origin,
+        'X-Accel-Buffering': 'no',
+      })
+
+      addClient(ADMIN_CHANNEL, res)
+      res.write(
+        `event: connected\ndata: ${JSON.stringify({ channel: ADMIN_CHANNEL })}\n\n`,
+      )
+
+      const heartbeat = setInterval(() => {
+        res.write(': ping\n\n')
+      }, 30_000)
+
+      request.raw.on('close', () => {
+        clearInterval(heartbeat)
+        removeClient(ADMIN_CHANNEL, res)
+      })
+
+      reply.hijack()
     },
   )
 }

@@ -7,7 +7,7 @@ import TableSelection from './components/TableSelection'
 import ItemModal from './components/ItemModal'
 import CartSheet from './components/CartSheet'
 import SessionSheet from './components/SessionSheet'
-import { fetchMenu, getTableSession, placeOrder } from './api'
+import { fetchMenu, getTableSession, placeOrder, requestBill } from './api'
 import type { PlaceOrderBody, TableSession } from './api'
 import type { CartLine, MenuItem } from './data/menu'
 
@@ -39,6 +39,16 @@ export default function App() {
     data: TableSession
   } | null>(null)
   const [sessionError, setSessionError] = useState<{
+    table: number
+    message: string
+  } | null>(null)
+
+  // ---- Request-bill state ----
+  // True while POST /api/tables/:number/request-bill is in flight. The
+  // "requested" state itself lives on the session (billRequestedAt), refetched
+  // after a successful request.
+  const [requestingBill, setRequestingBill] = useState(false)
+  const [billError, setBillError] = useState<{
     table: number
     message: string
   } | null>(null)
@@ -247,6 +257,27 @@ export default function App() {
     if (pendingOrder) void submitOrder(pendingOrder)
   }
 
+  // Ask the admin panel for this table's bill, then refetch the session so
+  // the sheet flips to its "bill requested" state.
+  async function handleRequestBill() {
+    if (tableNumber === null || requestingBill) return
+    const table = tableNumber
+    setRequestingBill(true)
+    setBillError(null)
+    try {
+      await requestBill(table)
+      loadSession(table)
+    } catch (err) {
+      setBillError({
+        table,
+        message:
+          err instanceof Error ? err.message : 'Failed to request the bill.',
+      })
+    } finally {
+      setRequestingBill(false)
+    }
+  }
+
   // Before a table is picked, the waiter only sees the table selection screen.
   if (tableNumber === null) {
     return <TableSelection onSelect={setTableNumber} />
@@ -338,6 +369,9 @@ export default function App() {
           }
           onRetry={() => loadSession(tableNumber)}
           onClose={() => setShowHistory(false)}
+          requestingBill={requestingBill}
+          billError={billError?.table === tableNumber ? billError.message : null}
+          onRequestBill={() => void handleRequestBill()}
         />
       )}
 

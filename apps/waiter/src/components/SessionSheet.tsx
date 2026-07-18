@@ -6,6 +6,11 @@ type SessionSheetProps = {
   error: string | null
   onRetry: () => void
   onClose: () => void
+  // Request-bill flow (owned by App): tap → POST → session refetch flips
+  // session.billRequestedAt, which is what renders the "requested" state.
+  requestingBill: boolean
+  billError: string | null
+  onRequestBill: () => void
 }
 
 // Format an ISO timestamp as a short wall-clock time, e.g. "7:42 PM".
@@ -25,6 +30,9 @@ export default function SessionSheet({
   error,
   onRetry,
   onClose,
+  requestingBill,
+  billError,
+  onRequestBill,
 }: SessionSheetProps) {
   const isEmpty = session !== null && session.sessionId === null
 
@@ -152,6 +160,27 @@ export default function SessionSheet({
                 ₹{session.total}
               </span>
             </div>
+
+            {session.billRequestedAt ? (
+              <div className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-emerald-50 py-3">
+                <span className="text-sm font-semibold text-emerald-700">
+                  ✓ Bill requested at {formatTime(session.billRequestedAt)}
+                </span>
+              </div>
+            ) : (
+              <button
+                onClick={onRequestBill}
+                disabled={requestingBill}
+                className="mt-3 w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white active:scale-[0.98] disabled:bg-slate-300"
+              >
+                {requestingBill ? 'Requesting…' : 'Request bill'}
+              </button>
+            )}
+            {billError && (
+              <p className="mt-2 text-center text-xs font-medium text-rose-500">
+                {billError}
+              </p>
+            )}
           </div>
         )}
       </div>
